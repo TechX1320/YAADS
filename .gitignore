@@ -1,0 +1,10 @@
+Devices/
+platform-tools/
+*.exe
+*.dll
+*.log
+*.zip
+Moto-undo.txt
+adbkey*
+.DS_Store
+Thumbs.db
