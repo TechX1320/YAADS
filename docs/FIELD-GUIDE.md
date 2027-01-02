@@ -12,7 +12,7 @@
 
 Open Test-Device.cmd for a deliberately device-blind report under Studio/Feedback. It checks which aggregate metrics can be read, omits identifiers, app names and raw device output, never requests root or changes settings, and requires the ordinary ADB shell.
 
-If the scan says ownership is inconclusive, Alpha 2 tries the alternate Android device-policy command. An empty response does not establish that there are no owners. If the device explicitly lacks both the Android device-admin feature and its policy service, non-persistent changes can be reviewed. Permanent CPU modules still require a positive no-owners response. For diagnostics on a personal device, use I or `yaads root-info` to inspect CPU data without offering any changes.
+If the scan says ownership is inconclusive, Alpha 2 tries the alternate Android device-policy command. The Android 16 QPR2 owner-list implementation can return a successful empty response when there are no owners. YAADS requires successful empty results from both commands plus a complete, corroborating policy dump. A recognized owner or active admin, incomplete setup, or unexpected dump remains read-only. The generated Magisk service repeats the owner check at boot. If the device explicitly lacks both the Android device-admin feature and its policy service, non-persistent changes can be reviewed. For diagnostics on a personal device, use I or `yaads root-info` to inspect CPU data without offering any changes.
 
 ## Measure first
 

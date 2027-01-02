@@ -9,6 +9,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 BIN = REPO / "target/debug/yaads"
+ANDROID16_POLICY = (REPO / "tests/fixtures/android16-empty-owners.txt").read_text()
 START = "9,0,l,bt,1,3600000,400,1,1,111,3000000,5000\n9,0,l,dc,1,2,1,1\n9,10455,l,awl,10000,0\n"
 END = "9,0,l,bt,1,10800000,1000,1,1,111,10200000,305000\n9,0,l,dc,1,2,1,3\n9,10455,l,awl,130000,0\n"
 
@@ -32,8 +33,8 @@ class Scenarios(unittest.TestCase):
                             "scaling_available_frequencies": "2841600 2745600 300000"}.items():
             (self.policy / name).write_text(value + "\n")
         for k, body in {"id":"echo 0", "su": 'exec /bin/sh "$@"', "magisk": "echo 28000",
-                        "getprop": 'case "$1" in ro.boot.serialno) echo "${SERIAL:-TESTPHONE1}";; sys.boot_completed) echo 1;; *) echo "${BUILD:-123}";; esac',
-                        "am": "echo 0", "pm": 'echo "UserInfo{0:Owner:13}"', "dpm": 'echo "${DPM:-no owners}"'}.items():
+                        "getprop": 'case "$1" in ro.boot.serialno) echo "${SERIAL:-TESTPHONE1}";; ro.build.version.sdk) echo "${API:-36}";; sys.boot_completed) echo 1;; *) echo "${BUILD:-123}";; esac',
+                        "am": "echo 0", "pm": 'echo "UserInfo{0:Owner:13}"', "dpm": 'echo "${DPM-no owners}"', "cmd": 'echo "${CMD_DPM-${DPM-no owners}}"'}.items():
             self.write(k, "#!/bin/sh\n"+body+"\n")
             (self.tmp / k).chmod(0o755)
 
@@ -239,6 +240,41 @@ sleep .2
         self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="no owners")
         self.assertTrue(self.files("undo*"))
 
+    def test_android16_empty_owners(self):
+        env = dict(API="36", DPM="", CMD_DPM="", POLICY_DUMP=ANDROID16_POLICY)
+        out=self.call("root","PERSONAL\nROOT\n",**env)
+        self.assertIn("policy7",out)
+        self.call("tune","PERSONAL\n1\nAPPLY\n",**env)
+        self.assertTrue(self.files("undo*"))
+        self.call("restore","PERSONAL\nRESTORE\n",**env)
+        self.assertFalse(self.files("undo*"))
+
+    def test_android16_managed_or_incomplete(self):
+        for policy in [
+            "",
+            ANDROID16_POLICY.split("Constants:")[0],
+            ANDROID16_POLICY.replace("Enabled Device Admins", "Device Owner:\n    admin=example/.Admin\n  Enabled Device Admins"),
+            ANDROID16_POLICY.replace("mPasswordOwner=-1", "example/.Admin:\n      uid=12345\n    mPasswordOwner=-1"),
+            ANDROID16_POLICY.replace("mPasswordOwner=-1","Removing Device Admins (User 0): [example/.Admin]\n    mPasswordOwner=-1"),
+            ANDROID16_POLICY.replace("mUserSetupComplete=true","mUserSetupComplete=false"),
+            ANDROID16_POLICY.replace("provisioningState: 0","provisioningState: 3"),
+            ANDROID16_POLICY.replace("Stats:", "Is Device Managed: true\n  Stats:"),
+        ]:
+            self.call("root","PERSONAL\nROOT\n",API="36",DPM="",CMD_DPM="",POLICY_DUMP=policy,fail=True)
+            self.assertFalse(self.files("*.zip"))
+
+    def test_android16_module_boot_check(self):
+        env=dict(API="36",DPM="",CMD_DPM="",POLICY_DUMP=ANDROID16_POLICY)
+        self.call("root","PERSONAL\nROOT\n1\nMODULE\n",**env)
+        with zipfile.ZipFile(self.files("*.zip")[0]) as z:
+            service=z.read("service.sh").decode()
+        self.write("service.sh",service.replace("/sys/devices/system/cpu/cpufreq",str(self.tmp/"cpu")))
+        self.write("dumpsys",'#!/bin/sh\nprintf "%s\\n" "$POLICY_DUMP"\n')
+        (self.tmp/"dumpsys").chmod(0o755)
+        for delta in [dict(POLICY_DUMP=""),dict(POLICY_DUMP=ANDROID16_POLICY.replace("Stats:", "Device Owner:\n  Stats:")),dict(DPM="User 0: admin=example/.Admin,DeviceOwner"),{}]:
+            subprocess.run(["sh","./service.sh"],cwd=self.tmp,env=self.env(**{**env,**delta}),check=True,timeout=8)
+            self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),
+                             "2841600" if delta else "2745600")
     def test_policy_service_absent(self):
         self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="",ADMIN_FEATURE="false",POLICY_SERVICE="not found")
         self.assertTrue(self.files("undo*"))

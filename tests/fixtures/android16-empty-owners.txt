@@ -1,0 +1,40 @@
+Current Device Policy Manager state:
+  Immutable state:
+    mHasFeature=true
+    mIsWatch=false
+    mIsAutomotive=false
+    mHasTelephonyFeature=true
+    mSafetyChecker=null
+
+  Enabled Device Admins (User 0, provisioningState: 0):
+
+    mPasswordOwner=-1
+    mPasswordTokenHandle=0
+    mAppsSuspended=false
+    mUserSetupComplete=true
+    mAffiliationIds={}
+    mNewUserDisclaimer=null
+
+  Constants:
+    DAS_DIED_SERVICE_RECONNECT_BACKOFF_SEC: 3600
+
+  Stats:
+    LockGuard.guard(): count=1
+
+  Local Policies:
+    User 0:
+      UserRestrictionPolicyKey userRestriction_no_factory_reset
+        Per-admin Policy:
+          null
+        Resolved Policy (MostRestrictive):
+          null
+
+  Global Policies:
+    UserRestrictionPolicyKey userRestriction_no_factory_reset
+      Per-admin Policy:
+        null
+      Resolved Policy (MostRestrictive):
+        null
+
+  Encryption Status: per-user
+  Logout user: -10000

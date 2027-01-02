@@ -11,16 +11,52 @@ done
 [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ] || exit 0
 @BIND@
 [ "$(yaads_identity)" = "@HASH@" ] || { status wrong-device-or-build; exit 0; }
+unmanaged_dump() {
+    dump=$(dumpsys device_policy) || return 1
+    printf '%s\n' "$dump" | awk '
+    {
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+        if ($0 == "") next
+        if (++n == 1 && $0 == "Current Device Policy Manager state:") title=1
+        if (checknext) { if ($0 == "mPasswordOwner=-1") empty=1; checknext=0 }
+        if ($0 ~ /^Enabled Device Admins \(User /) admins++
+        if ($0 == "Enabled Device Admins (User 0, provisioningState: 0):") checknext=1
+        if ($0 == "Immutable state:") immutable=1
+        if ($0 == "mHasFeature=true") feature=1
+        if ($0 == "mAppsSuspended=false") suspended=1
+        if ($0 == "mUserSetupComplete=true") setup=1
+        if ($0 == "mAffiliationIds={}") affiliated=1
+        if ($0 == "Constants:") constants=1
+        if ($0 == "Stats:") stats=1
+        if ($0 ~ /^Encryption Status: /) encryption=1
+        if ($0 ~ /^Logout user: /) logout=1
+        line=tolower($0)
+        if (line ~ /^(device owner:|profile owner|is device managed: true|removing device admins|mdelegationmap=)/ ||
+            line ~ /permission denial|permission denied|securityexception/) bad=1
+    }
+    END { exit !(title && admins==1 && empty && immutable && feature && suspended && setup &&
+                 affiliated && constants && stats && encryption && logout && !bad) }
+    '
+}
 no_owners() {
-    owners=$(dpm list-owners 2>/dev/null) || owners=
+    first_ok=1
+    owners=$(dpm list-owners 2>/dev/null) || first_ok=0
     case "$owners" in
-        'no owners'|'0 owners') return 0 ;;
+        'no owners'|'0 owners') [ "$first_ok" = 1 ] && return 0 ;;
         ''|'Unknown command'*) ;;
         *) return 1 ;;
     esac
-    owners=$(cmd device_policy list-owners 2>/dev/null) || return 1
-    case "$owners" in 'no owners'|'0 owners') return 0 ;; *) return 1 ;; esac
+    second=$(cmd device_policy list-owners 2>/dev/null) || return 1
+    case "$second" in
+        'no owners'|'0 owners') return 0 ;;
+        '') ;;
+        *) return 1 ;;
+    esac
+    [ "$first_ok" = 1 ] && [ -z "$owners" ] && [ "$(getprop ro.build.version.sdk)" -ge 36 ] 2>/dev/null && unmanaged_dump
 }
-[ "$(am get-current-user)" = 0 ] && [ "$(pm list users | grep -c 'UserInfo{')" = 1 ] && no_owners || { status user-or-policy-check-failed; exit 0; }
+users=$(pm list users) || { status user-query-failed; exit 0; }
+[ "$(am get-current-user)" = 0 ] && [ "$(printf '%s\n' "$users" | grep -c 'UserInfo{')" = 1 ] &&
+    printf '%s\n' "$users" | grep -q 'UserInfo{0:' || { status user-check-failed; exit 0; }
+no_owners || { status user-or-policy-check-failed; exit 0; }
 @CAP@
 @MODE_SCRIPT@

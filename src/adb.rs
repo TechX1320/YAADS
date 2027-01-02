@@ -200,6 +200,63 @@ fn select(list: &str, expected: Option<&str>) -> Result<(String, String, bool)> 
     );
     Ok((digest(serial), tid.to_string(), stable_serial(serial)))
 }
+const VALIDATED_EMPTY: &str = "no owners (validated empty list)";
+fn no_owners(s: &str) -> bool {
+    s.eq_ignore_ascii_case("no owners") || s == "0 owners" || s == VALIDATED_EMPTY
+}
+// Android 16 QPR2/LineageOS 23.2 printAllOwners emits one line per
+// owner and nothing for an empty list. Verify the positive structure
+// of a full policy dump, including its owner and active-admin sections.
+fn unmanaged_dump(dump: &str) -> bool {
+    let rows: Vec<_> = dump
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let first = "Current Device Policy Manager state:";
+    let header = "Enabled Device Admins (User 0, provisioningState: 0):";
+    if rows.first() != Some(&first)
+        || rows
+            .iter()
+            .filter(|s| s.starts_with("Enabled Device Admins (User "))
+            .count()
+            != 1
+    {
+        return false;
+    }
+    let Some(i) = rows.iter().position(|x| *x == header) else {
+        return false;
+    };
+    if rows.get(i + 1) != Some(&"mPasswordOwner=-1") {
+        return false;
+    }
+    let required = [
+        "Immutable state:",
+        "mHasFeature=true",
+        "mAppsSuspended=false",
+        "mUserSetupComplete=true",
+        "mAffiliationIds={}",
+        "Constants:",
+        "Stats:",
+    ];
+    if !required.iter().all(|v| rows.contains(v))
+        || !rows.iter().any(|s| s.starts_with("Encryption Status: "))
+        || !rows.iter().any(|s| s.starts_with("Logout user: "))
+    {
+        return false;
+    }
+    !rows.iter().any(|s| {
+        let l = s.to_ascii_lowercase();
+        l.starts_with("device owner:")
+            || l.starts_with("profile owner")
+            || l.starts_with("is device managed: true")
+            || l.starts_with("removing device admins")
+            || l.starts_with("mdelegationmap=")
+            || l.contains("permission denial")
+            || l.contains("permission denied")
+            || l.contains("securityexception")
+    })
+}
 impl Device {
     pub fn connect(expected: Option<&str>) -> Result<Self> {
         let (serial_key, transport, stable_serial) = select(&run(&["devices", "-l"])?, expected)?;
@@ -263,6 +320,16 @@ impl Device {
         {
             return first;
         }
+        if self.api >= 36
+            && first.as_ref().is_ok_and(String::is_empty)
+            && second.as_ref().is_ok_and(String::is_empty)
+            && self
+                .shell("dumpsys device_policy")
+                .as_ref()
+                .is_ok_and(|s| unmanaged_dump(s))
+        {
+            return Ok(VALIDATED_EMPTY.into());
+        }
         // A policy-disabled ROM may omit both the service and the admin feature.
         // Require independent explicit readings. Empty output alone is never clearance.
         if self
@@ -278,9 +345,7 @@ impl Device {
         anyhow::bail!("Read-only. Owner query returned no conclusive answer. Use I for read-only root inspection.")
     }
     pub fn explicit_no_owners(&self) -> bool {
-        self.owners()
-            .as_ref()
-            .is_ok_and(|s| s.eq_ignore_ascii_case("no owners") || s == "0 owners")
+        self.owners().as_ref().is_ok_and(|s| no_owners(s))
     }
     pub fn personal(&self) -> Result<()> {
         self.require_identity()?;
@@ -298,18 +363,23 @@ impl Device {
         );
         let owners = self.owners()?;
         let absent = owners == "no policy service or admin feature";
-        let policy = if absent {
+        let raw_policy = if absent {
             String::new()
         } else {
-            self.shell("dumpsys device_policy")?.to_ascii_lowercase()
+            self.shell("dumpsys device_policy")?
         };
+        ensure!(
+            owners != VALIDATED_EMPTY || unmanaged_dump(&raw_policy),
+            "Read-only. Management state changed or dump incomplete."
+        );
+        let policy = raw_policy.to_ascii_lowercase();
         let legacy = self.api < 31
             && policy.contains("enabled device admins")
             && !policy.contains("admin=componentinfo")
             && !policy.contains("componentinfo{")
             && owners.to_ascii_lowercase().starts_with("unknown command");
         ensure!(
-            owners.eq_ignore_ascii_case("no owners") || owners == "0 owners" || legacy || absent,
+            no_owners(&owners) || legacy || absent,
             "Read-only. Device/profile owner found or unable to confirm ownership status."
         );
         let apps = self

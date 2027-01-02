@@ -24,3 +24,11 @@ The existing project targets Windows. Rust provides typed validation, process ex
 - Twenty-one Linux CLI integration cases simulate phones, a foldable, a tablet, multiple devices, older Android checks, owner and supervision guards, privilege denial, a root daemon, restoration, time counters, failed writes and Magisk installation checks. The generated SCREEN scripts are exercised with fake sysfs, Android commands and BusyBox ash. Test fixtures never require root.
 - Nineteen classic script mock runs remain in tests/smoke.cjs. The Windows x64 binary is cross-compiled. Actual Android firmware and Windows USB drivers still require hands-on testing.
 - For a field report record model, Android release, kernel, ROM build, test length, display mode, signal, screen-on and screen-off rates, frame counts and one change. Keep serial numbers and full diagnostics private. Compare at least two matched runs before making a claim.
+
+### Android 16 owner-list compatibility
+
+Real-device testing on an iodéOS 7.10 OnePlus 8T (API 36) exposed a change to the owner-list shell command. LineageOS 23.2 implements the command with `DevicePolicyManagerService.printAllOwners`, printing one row per owner and no heading for an empty list. `OwnersData.dump` prints owner headings only when they exist, and `DevicePolicyData.dump` prints active admins before the per-user state. YAADS verifies these sections when both owner-list commands succeed silently. The fixture reproduces the reported layout and adds the later end-of-dump markers defined in upstream code; it is not a complete captured device dump.
+
+- [LineageOS 23.2 device policy service](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java)
+- [LineageOS 23.2 owner data](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java)
+- [LineageOS 23.2 per-user policy data](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java)

@@ -126,7 +126,7 @@ impl Cap {
             ("fixed", "once after boot", include_str!("module/once.sh"))
         };
         let dest = dir.join(format!("YAADS-{label}-policy{}-{}.zip", self.id, stamp()));
-        let prop=format!("id=yaads_efficiency\nname=YAADS Efficiency | {label} CPU policy {}\nversion={}\nversionCode=20002\nauthor=TechX1320\ndescription=Limit policy {} to {} kHz {mode} on this device and build. Disable and reboot to undo.\n",self.id,env!("CARGO_PKG_VERSION"),self.id,self.new);
+        let prop=format!("id=yaads_efficiency\nname=YAADS Efficiency | {label} CPU policy {}\nversion={}\nversionCode=20003\nauthor=TechX1320\ndescription=Limit policy {} to {} kHz {mode} on this device and build. Disable and reboot to undo.\n",self.id,env!("CARGO_PKG_VERSION"),self.id,self.new);
         let mut archive = ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (path, content) in [
             ("module.prop", prop),

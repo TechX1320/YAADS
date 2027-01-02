@@ -78,6 +78,7 @@ pub fn check(d: &Device) -> Result<()> {
         d.owners().is_ok_and(|v| {
             v.eq_ignore_ascii_case("no owners")
                 || v == "0 owners"
+                || v == "no owners (validated empty list)"
                 || v == "no policy service or admin feature"
         }),
     );

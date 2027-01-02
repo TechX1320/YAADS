@@ -2,7 +2,7 @@
 
 Run a read-only health check, compare battery drain and launcher smoothness, and test one reversible change at a time. YAADS uses USB ADB and the capabilities reported by the connected device. Phones, foldables and tablets use the same code. No ROM, chipset, GApps or root manager is assumed for normal use.
 
-**Developer preview · 2.0.0-alpha.2**. Test on a spare device first. The Windows x64 build is unsigned. Root tuning is experimental. No battery improvement is guaranteed.
+**Developer preview · 2.0.0-alpha.3**. Test on a spare device first. The Windows x64 build is unsigned. Root tuning is experimental. No battery improvement is guaranteed.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ For Windows packaging run `cargo build --release --locked` on Windows and put `t
 | I | `yaads root-info` | Read-only root and CPU inspection, including when ownership is inconclusive |
 | R | `yaads root` | Optional CPU trial or local Magisk ZIP including a screen-off mode |
 
-The no-root menu excludes R and I. On a userdebug build that already supports rooted debugging, use `adb root` and then the full menu for root tests. Run `adb unroot` afterward. An empty owner-list response is inconclusive. The alternate service query is tried, and if that also fails, actual patches stay disabled unless the admin feature and service are explicitly absent. Reconnect the original device to finish an interval. On Windows, open **Open-Reports.cmd** or `%LOCALAPPDATA%\YAADS\Studio`. On Linux the working directory contains `YAADS-data`. Keep these folders private. No reports are uploaded. The settings and app paths target Android 8+ where owner checks and readback work. Unsupported readings stay unavailable.
+The no-root menu excludes R and I. On a userdebug build that already supports rooted debugging, use `adb root` and then the full menu for root tests. Run `adb unroot` afterward. Android 16 builds may successfully return an empty owner list. YAADS checks both commands and corroborates an empty result against the full device-policy dump, a single owner user, completed setup and the absence of device admins. Unknown or managed states remain read-only. Reconnect the original device to finish an interval. On Windows, open **Open-Reports.cmd** or `%LOCALAPPDATA%\YAADS\Studio`. On Linux the working directory contains `YAADS-data`. Keep these folders private. No reports are uploaded. The settings and app paths target Android 8+ where owner checks and readback work. Unsupported readings stay unavailable.
 
 ### Existing users
 
@@ -46,4 +46,4 @@ python3 tests/integration.py
 node tests/smoke.cjs
 ~~~
 
-Integration tests use Linux, Python 3 and a simulated ADB executable. BusyBox ash is preferred for screen-module tests, with Bash as a fallback. They run without a phone. Never point test fixtures at a physical device.
+Integration tests use Linux, Python 3 and a simulated ADB executable, including a synthetic Android 16 policy dump matching the layout observed on real iodéOS hardware. BusyBox ash is preferred for screen-module tests, with Bash as a fallback. They run without a phone. Never point test fixtures at a physical device.
