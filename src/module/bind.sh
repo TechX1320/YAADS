@@ -2,7 +2,7 @@
 yaads_identity() {
     serial=$(getprop ro.boot.serialno)
     [ -n "$serial" ] || serial=$(getprop ro.serialno)
-    case "$serial" in ''|unknown|UNKNOWN|0123456789ABCDEF|0000000000000000) return 1 ;; esac
+    case "$(printf %s "$serial" | tr A-Z a-z)" in ''|unknown|0123456789abcdef|0123456789|1234567890|1234567890abcdef|android|default|0000000000000000) return 1 ;; esac
     [ "${#serial}" -ge 5 ] || return 1
     fp=$(getprop ro.build.fingerprint)
     inc=$(getprop ro.build.version.incremental)

@@ -1,4 +1,4 @@
-use crate::{adb::Device, ask, now, write_new};
+use crate::{adb::Device, ask, stamp, write_new};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -61,6 +61,15 @@ fn interval(a: &Frames, b: &Frames) -> Result<Sample> {
     ensure!(sample.late <= sample.total, "Inconsistent frame counters.");
     Ok(sample)
 }
+pub fn available(d: &Device) -> bool {
+    let raw = d.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+    raw.as_ref()
+        .ok()
+        .and_then(|s| launcher(s))
+        .and_then(|name| d.shell(&format!("dumpsys gfxinfo {name}")).ok())
+        .and_then(|out| parse(&out))
+        .is_some_and(|f| f.total > 0 && f.late <= f.total)
+}
 pub fn measure(d: &Device, dir: &Path) -> Result<()> {
     let raw=d.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")?;
     let name = launcher(&raw).context("Could not identify the Home launcher.")?;
@@ -99,7 +108,7 @@ pub fn measure(d: &Device, dir: &Path) -> Result<()> {
         println!("Small sample. Repeat with more swipes.");
     }
     write_new(
-        &dir.join(format!("{prefix}{}.json", now())),
+        &dir.join(format!("{prefix}{}.json", stamp())),
         &serde_json::to_vec(&sample)?,
     )?;
     Ok(())

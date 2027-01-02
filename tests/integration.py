@@ -178,7 +178,20 @@ class Scenarios(unittest.TestCase):
         self.write("state","Awake")
         self.write("logcat",'''#!/bin/sh
 case "$*" in
-  *" -d "*) [ -e missing ] || echo '[0,3,0,0,34]'; echo '[1,0,0,0,34]'; exit 0;;
+  *" -d "*)
+    if [ ! -e snapshot ]; then
+        touch snapshot
+        echo '1699999990.000 101 202 I power_screen_state: [0,3,0,0,34]'
+        echo '1699999995.000 101 202 I power_screen_state: [1,0,0,0,34]'
+    elif [ -e stale ]; then
+        echo '1699999990.000 101 202 I power_screen_state: [0,3,0,0,34]'
+        echo '1699999995.000 101 202 I power_screen_state: [1,0,0,0,34]'
+    else
+        [ -e missing ] || echo '1700000001.000 101 202 I power_screen_state: [0,3,0,0,34]'
+        echo '1700000006.000 101 202 I power_screen_state: [1,0,0,0,34]'
+        touch fresh_snapshot
+    fi
+    exit 0;;
 esac
 echo Asleep >state
 echo '[0,3,0,0,34]'
@@ -194,8 +207,47 @@ echo '[1,0,0,0,34]'
 sleep .2
 ''')
         self.write("dumpsys",'#!/bin/sh\necho "  mWakefulness=$(cat state)"\n')
-        for script in ["logcat","dumpsys"]:
+        self.write("date",'#!/bin/sh\nif [ -e fresh_snapshot ]; then echo 1700000008; else echo 1700000000; fi\n')
+        for script in ["logcat","dumpsys","date"]:
             (self.tmp/script).chmod(0o755)
+
+    def test_stale_screen_signal(self):
+        self.add_watch_fixtures()
+        self.write("stale")
+        self.call("root","PERSONAL\nROOT\n1\nSCREEN\nCHECK\n",fail=True)
+        self.assertFalse(self.files("*.zip"))
+
+    def test_blind_report(self):
+        self.call("check",MODEL="Secret model",DEVICE="secret-product",DPM="",CMD_DPM="")
+        report=self.files("Blind-*.txt")[0].read_text()
+        self.assertIn("Explicit owner status = unavailable",report)
+        for secret in ("Secret model","secret-product","TESTPHONE1","org.private.game"):
+            self.assertNotIn(secret,report)
+        log=(self.tmp/"calls").read_text()
+        self.assertNotIn("su -c",log)
+        self.assertNotIn(" put ",log)
+        self.assertNotIn("pm list packages",log)
+
+    def test_blank_owner(self):
+        self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="",fail=True)
+        self.assertFalse(self.files("undo*"))
+        info=self.call("root-info","ROOT\n",DPM="",CMD_DPM="")
+        self.assertIn("policy7",info)
+        self.assertIn("Read-only inspection finished",info)
+        self.assertFalse(self.files("*.zip"))
+        self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),"2841600")
+        self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="no owners")
+        self.assertTrue(self.files("undo*"))
+
+    def test_policy_service_absent(self):
+        self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="",ADMIN_FEATURE="false",POLICY_SERVICE="not found")
+        self.assertTrue(self.files("undo*"))
+
+    def test_generic_serial(self):
+        self.call("check",SERIAL="0123456789ABCDEF")
+        self.call("tune","PERSONAL\n1\nAPPLY\n",SERIAL="0123456789ABCDEF",fail=True)
+        self.call("start",SERIAL="0123456789ABCDEF",fail=True)
+        self.assertFalse(self.files("undo*"))
 
     def test_no_screen_signal(self):
         self.add_watch_fixtures()

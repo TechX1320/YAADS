@@ -4,6 +4,7 @@ mod battery;
 mod frames;
 mod root;
 mod scan;
+mod screen;
 mod settings;
 use adb::Device;
 use anyhow::{bail, ensure, Context, Result};
@@ -19,6 +20,17 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+fn stamp() -> String {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!(
+        "{}-{:03}-{}",
+        elapsed.as_secs(),
+        elapsed.subsec_millis(),
+        std::process::id()
+    )
 }
 fn write_new(path: &Path, data: &[u8]) -> Result<()> {
     let mut file = File::create_new(path).with_context(|| {
@@ -47,14 +59,17 @@ fn pick(n: usize, prompt: &str) -> Result<Option<usize>> {
     ensure!((1..=n).contains(&index), "Invalid selection");
     Ok(Some(index - 1))
 }
-fn directory(d: &Device) -> Result<PathBuf> {
+fn base_dir() -> Result<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)
             .join("YAADS/Studio")
     } else {
         env::current_dir()?.join("YAADS-data")
     };
-    let dir = base
+    Ok(base)
+}
+fn directory(d: &Device) -> Result<PathBuf> {
+    let dir = base_dir()?
         .join(&d.serial_key[..20])
         .join(d.build.get(..20).unwrap_or("unknown"));
     fs::create_dir_all(&dir)?;
@@ -62,7 +77,12 @@ fn directory(d: &Device) -> Result<PathBuf> {
 }
 fn action(cmd: &str, d: &Device, dir: &Path) -> Result<()> {
     match cmd {
-        "5" | "frames" => frames::measure(d, dir),
+        "c" | "C" | "check" => scan::check(d),
+        "i" | "I" | "root-info" => root::menu(d, dir, true),
+        "5" | "frames" => {
+            d.require_identity()?;
+            frames::measure(d, dir)
+        }
         "1" | "scan" => scan::scan(d, dir, false),
         "2" | "family" => scan::scan(d, dir, true),
         "3" | "start" => battery::measure(d, dir, true),
@@ -94,7 +114,7 @@ fn action(cmd: &str, d: &Device, dir: &Path) -> Result<()> {
                     settings::restore(d, dir)?;
                     apps::restore(d, dir)
                 }
-                _ => root::menu(d, dir),
+                _ => root::menu(d, dir, false),
             }
         }
         _ => bail!("Unknown option. Use yaads --help."),
@@ -102,6 +122,7 @@ fn action(cmd: &str, d: &Device, dir: &Path) -> Result<()> {
 }
 const MENU: &str = "
   Inspect without root
+    C   Blind compatibility check (read only, shareable)
     1   Scan and save a local report
     2   Family scan (read only, no app names)
     3   Start an unplugged test
@@ -112,6 +133,7 @@ const MENU: &str = "
     6   Tune one setting              [1-2/5]
     7   Review optional apps          [2-3/5]
     8   Restore settings or apps
+    I   Read-only root inspection (no changes)
     R   Optional root tools, trial or Magisk ZIP  [3-4/5]
 
   Enter   Quit";
@@ -123,12 +145,15 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str);
     if matches!(cmd, Some("--help" | "help" | "-h")) {
-        println!("yaads [no-root | scan | family | start | finish | frames | tune | apps | restore | root]\nConnect via USB. Without arguments, open the menu. No writes without confirmation.{MENU}");
+        println!("yaads [no-root | check | scan | family | start | finish | frames | tune | apps | restore | root-info | root]\nConnect via USB. Without arguments, open the menu. No writes without confirmation.{MENU}");
         return Ok(());
     }
     ensure!(args.len() <= 1, "Use yaads --help");
     let no_root = cmd == Some("no-root");
     let mut d = Device::connect(None)?;
+    if cmd == Some("check") {
+        return scan::check(&d);
+    }
     let dir = directory(&d)?;
     println!("{}\nFiles  {}", d.describe(), dir.display());
     if d.shell("id -u").as_deref().ok() == Some("0") {
@@ -143,7 +168,10 @@ fn main() -> Result<()> {
     loop {
         if no_root {
             println!("No-root mode");
-            for line in MENU.lines().filter(|s| !s.contains("Magisk")) {
+            for line in MENU
+                .lines()
+                .filter(|s| !s.contains("Magisk") && !s.contains("root inspection"))
+            {
                 println!("{line}");
             }
         } else {
@@ -153,12 +181,18 @@ fn main() -> Result<()> {
         if matches!(cmd.as_str(), "" | "q" | "Q" | "0") {
             return Ok(());
         }
-        if no_root && matches!(cmd.as_str(), "r" | "R" | "root") {
+        if no_root && matches!(cmd.as_str(), "r" | "R" | "root" | "i" | "I" | "root-info") {
             println!("Root tools are disabled in this mode.");
             continue;
         }
         // Re-bind a reconnected USB transport after an unplugged test.
-        let fresh = Device::connect(Some(&d.serial_key))?;
+        let fresh = match Device::connect(Some(&d.serial_key)) {
+            Ok(device) => device,
+            Err(e) => {
+                println!("Could not reconnect. {e:#} Select the option again when ready.");
+                continue;
+            }
+        };
         ensure!(
             fresh.serial_key == d.serial_key && fresh.build == d.build,
             "Device or build changed. Restart YAADS."

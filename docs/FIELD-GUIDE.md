@@ -8,6 +8,12 @@
 4. Run 1 before any changes. For children, shared devices and school or employer devices, use only the family scan where authorized. Additional profiles, non-owner users, device management and some supervision indicators can block changes. Detection varies by ROM. Never bypass parental controls. A read-only report can still identify the hardware and include numeric UIDs.
 5. Close USB debugging after use. Revoke Shell root approvals as well. Reports are stored locally. Avoid sharing backup JSON, serials, full bug reports and ZIPs. Check text reports for package names before sharing.
 
+## Test compatibility
+
+Open Test-Device.cmd for a deliberately device-blind report under Studio/Feedback. It checks which aggregate metrics can be read, omits identifiers, app names and raw device output, never requests root or changes settings, and requires the ordinary ADB shell.
+
+If the scan says ownership is inconclusive, Alpha 2 tries the alternate Android device-policy command. An empty response does not establish that there are no owners. If the device explicitly lacks both the Android device-admin feature and its policy service, non-persistent changes can be reviewed. Permanent CPU modules still require a positive no-owners response. For diagnostics on a personal device, use I or `yaads root-info` to inspect CPU data without offering any changes.
+
 ## Measure first
 
 - **Standby.** Use 3, unplug, and leave the device in the same spot with the same radios, notifications and always-on display overnight. Reconnect briefly and use 4. Avoid charging, large downloads, active music and reboots during the test. Android can reset its counters at high charge. Type RESTART at 3 to archive an invalid run.
@@ -33,10 +39,10 @@ If disconnected mid-write, reconnect the same build and review 8. An interrupted
 
 ## Optional root experiments
 
-1. On an already-rooted personal device, open Root-Tools.cmd. Enter PERSONAL then ROOT and approve Shell temporarily if requested. YAADS can also use an already-root ADB daemon. It does not root a device, turn on root debugging or install a module for you. An ADB shell with root alone can run a trial. ZIP generation checks for Magisk.
+1. On an already-rooted personal device, open Root-Tools.cmd. Enter PERSONAL then ROOT and approve Shell temporarily if requested. YAADS can also use an already-root ADB daemon. It does not root a device, turn on root debugging or install a module for you. On supported userdebug builds, enable rooted debugging yourself and run `adb root` followed by `adb shell id` to check for uid 0. This path does not need a Magisk Shell grant. Run `adb unroot` afterward. An ADB shell with root alone can run a trial when management checks pass. ZIP generation checks for Magisk.
 2. Record the governor, frequency limits and policy number. Start with one high-frequency policy if active use is the issue. A policy can control several cores. The candidate ceiling is one advertised step below the uncapped maximum, never a reduction larger than 15%. Unknown, already capped, incomplete or widely spaced tables are skipped.
 3. Type TRIAL to write that single maximum until reboot or a ROM override. Check responsiveness, audio, calls and notifications. Reboot even if verification fails. Recheck the original limit.
-4. Reopen Root-Tools.cmd, select the same policy, then choose exactly one output. MODULE caps this policy once after boot. SCREEN lowers the maximum during non-interactive periods only. For SCREEN, lock the device for five seconds and unlock before entering CHECK. The ROM must report an awake state and a recent sleep then wake pair. Unsupported ROMs get no screen ZIP.
+4. Reopen Root-Tools.cmd, select the same policy, then choose exactly one output. MODULE caps this policy once after boot. SCREEN lowers the maximum during non-interactive periods only. For SCREEN, lock the device for five seconds and unlock before entering CHECK. The ROM must report an awake state and a new timestamped sleep then wake pair that occurred during the test. Unsupported ROMs get no screen ZIP.
 5. The ZIP is in the printed reports folder. Inspect it, copy it to this device and use **Magisk → Modules → Install from storage**. It is for the Magisk app only. Do not flash it through recovery. The two modes share an ID. Remove the previous one and reboot before testing a different mode. Always keep the original working boot image and a tested recovery route for your exact device. No generic boot image is supplied.
 6. Reboot and inspect status in Root-Tools.cmd. For SCREEN, check for the listener, lock for 10 seconds, wake and reopen the tool. Look for a restored maximum and a nonzero cycle count. The status reflects the last action. Compare actual current policy limits. If the ceiling stays low, or if the phone lags, misses notifications or gets hot, disable the module and reboot. If Android cannot start normally, use the Magisk recovery or safe-mode procedure for that device.
 

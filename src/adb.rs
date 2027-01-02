@@ -85,6 +85,7 @@ pub fn clean(s: &str) -> String {
 pub struct Device {
     transport: String,
     pub serial_key: String,
+    pub stable_serial: bool,
     pub build: String,
     pub model: String,
     pub product: String,
@@ -93,7 +94,25 @@ pub struct Device {
     pub patch: String,
     pub kernel: String,
 }
-fn select(list: &str, expected: Option<&str>) -> Result<(String, String)> {
+fn stable_serial(s: &str) -> bool {
+    s.len() >= 5
+        && !s.bytes().all(|b| b == s.as_bytes()[0])
+        && !matches!(
+            s.to_ascii_lowercase().as_str(),
+            "unknown"
+                | "0123456789abcdef"
+                | "0123456789"
+                | "1234567890"
+                | "1234567890abcdef"
+                | "android"
+                | "default"
+        )
+}
+fn select(list: &str, expected: Option<&str>) -> Result<(String, String, bool)> {
+    ensure!(
+        list.lines().next().map(str::trim) == Some("List of devices attached"),
+        "Unexpected ADB device list. Update platform-tools and retry."
+    );
     let rows: Vec<_> = list
         .lines()
         .skip(1)
@@ -153,9 +172,7 @@ fn select(list: &str, expected: Option<&str>) -> Result<(String, String)> {
             && !serial.contains("_adb-tls")
             && serial
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-            && serial != "unknown"
-            && !serial.bytes().all(|b| b == b'0'),
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
         "Use a USB device with a stable serial."
     );
     let tid = cols
@@ -163,13 +180,32 @@ fn select(list: &str, expected: Option<&str>) -> Result<(String, String)> {
         .find_map(|c| c.strip_prefix("transport_id:"))
         .context("Update Android platform-tools. Missing transport ID.")?
         .parse::<u64>()?;
-    Ok((digest(serial), tid.to_string()))
+    ensure!(
+        tid > 0
+            && cols
+                .iter()
+                .filter(|s| s.starts_with("transport_id:"))
+                .count()
+                == 1
+            && rows
+                .iter()
+                .flat_map(|line| line.split_whitespace().skip(2))
+                .filter(|s| s
+                    .strip_prefix("transport_id:")
+                    .and_then(|n| n.parse::<u64>().ok())
+                    == Some(tid))
+                .count()
+                == 1,
+        "Invalid or duplicate ADB transport ID. Reconnect one USB device."
+    );
+    Ok((digest(serial), tid.to_string(), stable_serial(serial)))
 }
 impl Device {
     pub fn connect(expected: Option<&str>) -> Result<Self> {
-        let (serial_key, transport) = select(&run(&["devices", "-l"])?, expected)?;
+        let (serial_key, transport, stable_serial) = select(&run(&["devices", "-l"])?, expected)?;
         let mut d = Device {
             serial_key,
+            stable_serial,
             transport,
             build: String::new(),
             model: String::new(),
@@ -203,7 +239,51 @@ impl Device {
         );
         Ok(digest(&key))
     }
+    pub fn require_identity(&self) -> Result<()> {
+        ensure!(self.stable_serial && !self.build.is_empty(), "Read-only. USB serial looks generic or build identity is incomplete. Use Check or Family scan.");
+        Ok(())
+    }
+    pub fn owners(&self) -> Result<String> {
+        let first = self.shell("dpm list-owners");
+        if let Ok(output) = &first {
+            if !output.is_empty() && !output.to_ascii_lowercase().starts_with("unknown command") {
+                return Ok(output.clone());
+            }
+        }
+        let second = self.shell("cmd device_policy list-owners");
+        if let Ok(output) = &second {
+            if !output.is_empty() {
+                return Ok(output.clone());
+            }
+        }
+        if self.api < 31
+            && first
+                .as_ref()
+                .is_ok_and(|s| s.to_ascii_lowercase().starts_with("unknown command"))
+        {
+            return first;
+        }
+        // A policy-disabled ROM may omit both the service and the admin feature.
+        // Require independent explicit readings. Empty output alone is never clearance.
+        if self
+            .shell("pm has-feature android.software.device_admin")
+            .as_deref()
+            .ok()
+            == Some("false")
+            && self.shell("service check device_policy").as_deref().ok()
+                == Some("Service device_policy: not found")
+        {
+            return Ok("no policy service or admin feature".into());
+        }
+        anyhow::bail!("Read-only. Owner query returned no conclusive answer. Use I for read-only root inspection.")
+    }
+    pub fn explicit_no_owners(&self) -> bool {
+        self.owners()
+            .as_ref()
+            .is_ok_and(|s| s.eq_ignore_ascii_case("no owners") || s == "0 owners")
+    }
     pub fn personal(&self) -> Result<()> {
+        self.require_identity()?;
         ensure!(
             !self.build.is_empty()
                 && self.api >= 26
@@ -216,23 +296,28 @@ impl Device {
             users.matches("UserInfo{").count() == 1 && users.contains("UserInfo{0:"),
             "Read-only. Multiple users, a profile or unknown user layout."
         );
-        let owners = self.shell("dpm list-owners").unwrap_or_default();
-        let policy = self.shell("dumpsys device_policy")?.to_ascii_lowercase();
+        let owners = self.owners()?;
+        let absent = owners == "no policy service or admin feature";
+        let policy = if absent {
+            String::new()
+        } else {
+            self.shell("dumpsys device_policy")?.to_ascii_lowercase()
+        };
         let legacy = self.api < 31
             && policy.contains("enabled device admins")
             && !policy.contains("admin=componentinfo")
             && !policy.contains("componentinfo{")
-            && !owners.to_ascii_lowercase().contains("owner:");
+            && owners.to_ascii_lowercase().starts_with("unknown command");
         ensure!(
-            owners.eq_ignore_ascii_case("no owners") || legacy,
+            owners.eq_ignore_ascii_case("no owners") || owners == "0 owners" || legacy || absent,
             "Read-only. Device/profile owner found or unable to confirm ownership status."
         );
         let apps = self
             .shell("pm list packages --user 0")?
             .to_ascii_lowercase();
         ensure!(
-            apps.contains("package:android")
-                && policy.len() > 60
+            apps.lines().any(|line| line.trim() == "package:android")
+                && (absent || policy.len() > 60)
                 && !policy.contains("permission denial"),
             "Read-only. Cannot check management."
         );
@@ -256,15 +341,22 @@ impl Device {
         );
         Ok(())
     }
-    pub fn guard(&self) -> Result<()> {
+    pub fn verify_connection(&self) -> Result<()> {
         ensure!(
             select(&run(&["devices", "-l"])?, Some(&self.serial_key))?
-                == (self.serial_key.clone(), self.transport.clone())
+                == (
+                    self.serial_key.clone(),
+                    self.transport.clone(),
+                    self.stable_serial
+                )
                 && self.build_hash()? == self.build,
             "Device or build changed. Rescan."
         );
-        self.personal()?;
         Ok(())
+    }
+    pub fn guard(&self) -> Result<()> {
+        self.verify_connection()?;
+        self.personal()
     }
     pub fn describe(&self) -> String {
         format!(
@@ -284,6 +376,22 @@ impl Device {
 mod tests {
     use super::*;
     #[test]
+    fn ambiguous_devices() {
+        for serial in [
+            "0123456789abcdef",
+            "0123456789ABCDEF",
+            "Unknown",
+            "0000000000",
+            "XXXXX",
+        ] {
+            assert!(!stable_serial(serial));
+        }
+        let list =
+            "List of devices attached\nPHONE1 device transport_id:3\nPHONE2 device transport_id:03";
+        assert!(select(list, Some(&digest("PHONE1"))).is_err());
+        assert!(select(list, Some(&digest("PHONE3"))).is_err());
+    }
+    #[test]
     fn selection() {
         let a = "List of devices attached\nABCD123 device product:kebab transport_id:3\n";
         assert_eq!(select(a, None).unwrap().1, "3");
@@ -292,6 +400,9 @@ mod tests {
             format!("{a}ABCD123 device transport_id:5"),
             a.replace("ABCD123", "10.0.0.1:5555"),
             a.replace("id:3", "id:-6"),
+            a.replace("id:3", "id:0"),
+            a.replace("id:3", "id:3 transport_id:4"),
+            a.replace("List of devices attached", "noise"),
         ] {
             assert!(select(&list, None).is_err());
         }

@@ -2,7 +2,7 @@
 // Never save the raw dump (it may contain personal information).
 use crate::{
     adb::{clean, Device},
-    ask, now, write_new,
+    ask, now, stamp, write_new,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,7 @@ impl Stats {
             hours(self.off),
             hours(self.battery - self.off)
         );
-        if self.off > 0 {
+        if self.off >= 60_000 {
             let awake = self.awake as f64 * 100. / self.off as f64;
             msg += &format!(
                 "Awake during screen-off time {awake:.1}% (includes legitimate background work)\n"
@@ -155,6 +155,9 @@ fn read(d: &Device) -> Result<Stats> {
 fn packages(d: &Device) -> String {
     d.shell("pm list packages -U --user 0").unwrap_or_default()
 }
+pub fn available(d: &Device) -> bool {
+    read(d).is_ok()
+}
 pub fn summary(d: &Device, private: bool) -> String {
     match read(d) {
         Ok(s) => s.summary(&if private { String::new() } else { packages(d) }),
@@ -174,10 +177,7 @@ struct Interval {
 }
 pub fn measure(d: &Device, dir: &Path, begin: bool) -> Result<()> {
     let path = dir.join("baseline.json");
-    ensure!(
-        !d.build.is_empty(),
-        "Unknown build. Cannot safely pair test intervals."
-    );
+    d.require_identity()?;
     let id = d
         .shell("cat /proc/sys/kernel/random/boot_id")
         .unwrap_or_default();
@@ -201,7 +201,7 @@ pub fn measure(d: &Device, dir: &Path, begin: bool) -> Result<()> {
             {
                 return Ok(());
             }
-            fs::rename(&path, dir.join(format!("incomplete-{}.json", now())))?;
+            fs::rename(&path, dir.join(format!("incomplete-{}.json", stamp())))?;
         }
         write_new(&path, &serde_json::to_vec(&point)?)?;
         println!("Started. Unplug now. For standby leave the screen off overnight. Reconnect to finish before charging or rebooting.");
@@ -248,18 +248,20 @@ pub fn measure(d: &Device, dir: &Path, begin: bool) -> Result<()> {
             .collect();
         previous.sort();
         if let Some(last) = previous.last() {
-            let last: Interval = serde_json::from_slice(&fs::read(last)?)?;
-            ensure!(
-                last.data.battery >= last.data.off,
-                "Invalid prior interval."
-            );
-            msg += &format!(
-                "\nPrevious interval starting {}\n{}",
-                last.start_time,
-                last.data.summary(&names)
-            );
+            if let Ok(last) = fs::read(last)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| serde_json::from_slice::<Interval>(&b).map_err(Into::into))
+            {
+                if last.data.awake <= last.data.off && last.data.off <= last.data.battery {
+                    msg += &format!(
+                        "\nPrevious interval starting {}\n{}",
+                        last.start_time,
+                        last.data.summary(&names)
+                    );
+                }
+            }
         }
-        let output = dir.join(format!("interval-{}", now()));
+        let output = dir.join(format!("interval-{}", stamp()));
         write_new(
             &output.with_extension("json"),
             &serde_json::to_vec_pretty(&interval)?,

@@ -1,4 +1,4 @@
-YAADS 2.0.0-alpha.1  |  Windows x64
+YAADS 2.0.0-alpha.2  |  Windows x64
 ===================================
 
 Extract the entire ZIP. Start-YAADS.cmd opens the NO-ROOT menu.
@@ -9,7 +9,9 @@ No installation, administrator privileges, root or boot image required.
    platform-tools folder beside yaads.exe. The old YAADS installation also works.
 2. Turn on USB debugging. Connect with a USB data cable, unlock the screen,
    and authorize this computer. Do not change OEM unlocking.
-3. Start-YAADS.cmd > 1. Check the device and read the saved report.
+3. Start-YAADS.cmd > 1. Test-Device.cmd produces a blind compatibility
+   report in Studio\Feedback without device identifiers or app names.
+   Check the device and read the saved report.
    Open-Reports.cmd opens the local folders. Keep backups and reports private.
 4. For a child's or shared tablet use Family-Scan.cmd. It only scans,
    omits package names, and exits. Use existing parental controls for changes.
@@ -20,6 +22,9 @@ No installation, administrator privileges, root or boot image required.
    Check each tradeoff. Undo before an OTA, factory reset or ROM switch.
    Backups are under %LOCALAPPDATA%\YAADS\Studio, separate from YAADS 1.
 7. Root-Tools.cmd is optional and experimental. Read FIELD-GUIDE.md first.
+   If the owner query is blank, run yaads.exe root-info for root inspection.
+   On a compatible rooted-debugging ROM, adb root then adb shell id can
+   confirm uid 0. Use adb unroot when finished.
    TRIAL clears on reboot. MODULE saves a ZIP locally and never installs it.
    Disable or remove the installed module in Magisk and reboot to reverse it.
 8. Revoke temporary Shell root access and switch off USB debugging afterward.

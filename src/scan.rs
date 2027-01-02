@@ -1,6 +1,6 @@
 use crate::{
     adb::{clean, Device},
-    apps, battery, now, settings, write_new,
+    apps, battery, settings, stamp, write_new,
 };
 use anyhow::Result;
 use std::path::Path;
@@ -32,6 +32,63 @@ fn report_html(sections: &[(&str, String)]) -> String {
     }
     body += "</main></body></html>";
     body
+}
+// Share this report for blind compatibility testing. All text is from a fixed
+// vocabulary, so device strings, serial, package names, UIDs and raw errors
+// cannot accidentally enter the file.
+pub fn check(d: &Device) -> Result<()> {
+    anyhow::ensure!(
+        d.shell("id -u")? == "2000",
+        "Check requires ordinary ADB. Run adb unroot and reconnect."
+    );
+    let mut report = format!(
+        "YAADS {} blind compatibility report\nNo settings changed. No root requested.\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let mut record = |name: &str, ok: bool| {
+        report += &format!(
+            "{} = {}\n",
+            name,
+            if ok { "available" } else { "unavailable" }
+        );
+    };
+    record("USB and build identity", d.require_identity().is_ok());
+    record(
+        "Battery level",
+        field(&read(d, "dumpsys battery"), "level")
+            .is_some_and(|x| x.parse::<u32>().is_ok_and(|n| n <= 100)),
+    );
+    record(
+        "Memory totals",
+        field(&read(d, "cat /proc/meminfo"), "MemTotal").is_some(),
+    );
+    record(
+        "Data storage",
+        read(d, "df -k /data").lines().any(|l| {
+            l.split_whitespace().any(|s| {
+                s.strip_suffix('%')
+                    .is_some_and(|s| s.parse::<u32>().is_ok_and(|n| n <= 100))
+            })
+        }),
+    );
+    record("Battery history", battery::available(d));
+    record("Launcher counters", crate::frames::available(d));
+    record(
+        "Explicit owner status",
+        d.owners().is_ok_and(|v| {
+            v.eq_ignore_ascii_case("no owners")
+                || v == "0 owners"
+                || v == "no policy service or admin feature"
+        }),
+    );
+    let (choices, _) = settings::inspect(d);
+    report += &format!("Candidate settings (not applied) = {}\n", choices.len());
+    let dir = crate::base_dir()?.join("Feedback");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("Blind-{}.txt", stamp()));
+    write_new(&file, report.as_bytes())?;
+    println!("{report}\nShare only the contents of {}", file.display());
+    Ok(())
 }
 pub fn scan(d: &Device, dir: &Path, family: bool) -> Result<()> {
     let policy = if family {
@@ -94,7 +151,7 @@ pub fn scan(d: &Device, dir: &Path, family: bool) -> Result<()> {
     for (name, body) in &sections {
         text += &format!("\n{name}\n{}\n", body.trim());
     }
-    let prefix = dir.join(format!("scan-{}", now()));
+    let prefix = dir.join(format!("scan-{}", stamp()));
     write_new(&prefix.with_extension("txt"), text.as_bytes())?;
     write_new(
         &prefix.with_extension("html"),

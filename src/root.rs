@@ -1,6 +1,6 @@
 use crate::{
     adb::{clean, Device},
-    ask, now, pick,
+    ask, pick, stamp,
 };
 use anyhow::{ensure, Context, Result};
 use std::{fs::File, io::Write, path::Path};
@@ -125,8 +125,8 @@ impl Cap {
         } else {
             ("fixed", "once after boot", include_str!("module/once.sh"))
         };
-        let dest = dir.join(format!("YAADS-{label}-policy{}-{}.zip", self.id, now()));
-        let prop=format!("id=yaads_efficiency\nname=YAADS Efficiency | {label} CPU policy {}\nversion={}\nversionCode=20001\nauthor=TechX1320\ndescription=Limit policy {} to {} kHz {mode} on this device and build. Disable and reboot to undo.\n",self.id,env!("CARGO_PKG_VERSION"),self.id,self.new);
+        let dest = dir.join(format!("YAADS-{label}-policy{}-{}.zip", self.id, stamp()));
+        let prop=format!("id=yaads_efficiency\nname=YAADS Efficiency | {label} CPU policy {}\nversion={}\nversionCode=20002\nauthor=TechX1320\ndescription=Limit policy {} to {} kHz {mode} on this device and build. Disable and reboot to undo.\n",self.id,env!("CARGO_PKG_VERSION"),self.id,self.new);
         let mut archive = ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (path, content) in [
             ("module.prop", prop),
@@ -160,8 +160,13 @@ impl Cap {
         Ok(())
     }
 }
-pub fn menu(d: &Device, dir: &Path) -> Result<()> {
-    d.guard()?;
+pub fn menu(d: &Device, dir: &Path, inspect_only: bool) -> Result<()> {
+    if inspect_only {
+        d.verify_connection()?;
+        println!("Read-only root inspection. No patches or module creation available.");
+    } else {
+        d.guard()?;
+    }
     println!("Root inspection uses existing uid 0 or requests temporary Shell access through su. No automatic rooting. Revoke Shell access afterward.");
     if ask("Type ROOT to inspect")? != "ROOT" {
         return Ok(());
@@ -206,6 +211,10 @@ pub fn menu(d: &Device, dir: &Path) -> Result<()> {
             options.push(cap);
         }
     }
+    if inspect_only {
+        println!("Read-only inspection finished. CPU and root information above can be shared after reviewing it.");
+        return Ok(());
+    }
     if options.is_empty() {
         println!("No complete, uncapped policy with a small next step. Skipping.");
         return Ok(());
@@ -249,32 +258,16 @@ pub fn menu(d: &Device, dir: &Path) -> Result<()> {
         );
     } else {
         ensure!(
-            magisk.is_some() && d.shell("dpm list-owners")? == "no owners",
+            magisk.is_some() && d.explicit_no_owners(),
             "Module requires detected Magisk and an unambiguous owner check."
         );
         let screen = action == "SCREEN";
         if screen {
             println!("Experimental. Android sleep events lower the ceiling. Wake events restore it. A resident listener adds overhead and may miss events. Avoid other clock tools.");
-            if ask("Turn the screen off for five seconds, unlock, then type CHECK")? != "CHECK" {
+            if !crate::screen::cycle(|cmd| r.cmd(cmd))? {
                 return Ok(());
             }
             d.guard()?;
-            let wake = r.cmd("dumpsys power | grep -m1 -E '^[[:space:]]*mWakefulness='")?;
-            let events =
-                r.cmd("logcat -b events -v raw -d -s power_screen_state:I | tail -n 12")?;
-            let transitions: Vec<_> = events
-                .lines()
-                .filter_map(|l| {
-                    if l.starts_with("[0,") {
-                        Some(0)
-                    } else if l.starts_with("[1,") {
-                        Some(1)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            ensure!(wake=="mWakefulness=Awake" && transitions.ends_with(&[0,1]),"Could not confirm both power events and current wake state. No screen ZIP created.");
             ensure!(
                 r.list()?
                     .iter()
