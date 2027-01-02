@@ -8,3 +8,8 @@ Moto-undo.txt
 adbkey*
 .DS_Store
 Thumbs.db
+
+/target/
+/YAADS-data/
+__pycache__/
+/dist/

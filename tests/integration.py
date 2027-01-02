@@ -1,0 +1,256 @@
+"""Offline CLI integration tests. Requires Python 3 and POSIX sh, no phone."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+REPO = Path(__file__).resolve().parents[1]
+BIN = REPO / "target/debug/yaads"
+START = "9,0,l,bt,1,3600000,400,1,1,111,3000000,5000\n9,0,l,dc,1,2,1,1\n9,10455,l,awl,10000,0\n"
+END = "9,0,l,bt,1,10800000,1000,1,1,111,10200000,305000\n9,0,l,dc,1,2,1,3\n9,10455,l,awl,130000,0\n"
+
+
+class Scenarios(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        self.bin = self.tmp / "yaads"
+        shutil.copy(BIN, self.bin)
+        shutil.copy(REPO / "tests/fake-adb.sh", self.tmp / "adb")
+        (self.tmp / "adb").chmod(0o755)
+        for name, val in {"FAKE": "", "app": "0", "stats": START, "screen_off_timeout": "60000",
+                          "min_refresh_rate": "120.0", "peak_refresh_rate": "120.0"}.items():
+            self.write(name, val)
+        self.policy = self.tmp / "cpu/policy7"
+        self.policy.mkdir(parents=True)
+        for name, value in {"scaling_max_freq": "2841600", "scaling_min_freq": "300000",
+                            "scaling_governor": "schedutil", "cpuinfo_max_freq": "2841600",
+                            "scaling_available_frequencies": "2841600 2745600 300000"}.items():
+            (self.policy / name).write_text(value + "\n")
+        for k, body in {"id":"echo 0", "su": 'exec /bin/sh "$@"', "magisk": "echo 28000",
+                        "getprop": 'case "$1" in ro.boot.serialno) echo "${SERIAL:-TESTPHONE1}";; sys.boot_completed) echo 1;; *) echo "${BUILD:-123}";; esac',
+                        "am": "echo 0", "pm": 'echo "UserInfo{0:Owner:13}"', "dpm": 'echo "${DPM:-no owners}"'}.items():
+            self.write(k, "#!/bin/sh\n"+body+"\n")
+            (self.tmp / k).chmod(0o755)
+
+    def write(self, name, value=""):
+        (self.tmp / name).write_text(value)
+
+    def env(self, **over):
+        return {**os.environ, "PATH": str(self.tmp)+":/usr/bin:/bin", **over}
+
+    def call(self, cmd, answer="", fail=False, **kwargs):
+        run = subprocess.run([self.bin, cmd], input=answer, text=True, cwd=self.tmp,
+                             env=self.env(**kwargs), capture_output=True, timeout=20)
+        out = run.stdout + run.stderr
+        self.assertEqual(run.returncode != 0, fail, out)
+        self.assertFalse((self.tmp/"unknown").exists(), out)
+        return out
+
+    def files(self, pat):
+        return list(self.tmp.rglob(pat))
+
+    def test_family_no_root(self):
+        out=self.call("family", MODEL="Kids Tablet", FORM="tablet")
+        self.assertIn("Kids Tablet",out)
+        log=(self.tmp/"calls").read_text()
+        self.assertNotIn("su -c",log)
+        self.assertNotIn("pm list packages",log)
+        self.assertNotIn("org.private",out)
+        self.assertNotIn(" put ",log)
+        self.assertIn("Storage nearly full",out)
+
+    def test_rootless_mode(self):
+        out=self.call("no-root","R\n1\n\n")
+        self.assertIn("Root tools are disabled",out)
+        self.assertNotIn("su -c",(self.tmp/"calls").read_text())
+        self.call("no-root","R\n",UIDTEST="0",fail=True)
+
+    def test_multiple(self):
+        self.write("multiple")
+        self.assertIn("OnePlus",self.call("family","1\n"))
+        self.assertNotIn("-t 7",(self.tmp/"calls").read_text())
+
+    def test_frames(self):
+        out=self.call("frames","START\n\n")
+        self.assertIn("10 of 200 frames janky (5.0%)",out)
+
+    def test_legacy_policy(self):
+        self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="Unknown command",API="28")
+        self.assertTrue(self.files("undo*"))
+
+    def test_analyze(self):
+        out=self.call("scan",MODEL="Galaxy Z Fold6", DEVICE="q6q")
+        self.assertIn("org.private.game",out)
+        self.assertIn("Allow 60 Hz",out)
+        self.assertNotIn("Limit peak",out)
+        self.assertIn("1 optional",out)
+        self.assertNotIn("TESTPHONE1",self.files("*.html")[0].read_text())
+        self.assertNotIn("su -c",(self.tmp/"calls").read_text())
+
+    def test_policy_gates(self):
+        for mode in [dict(FAMILY="com.google.android.apps.kids.familylinkhelper"),
+                     dict(DPM="1 owner:"),dict(USERTEST="10"),dict(DPM="Unknown command")]:
+            self.call("root","PERSONAL\nROOT\n",fail=True,**mode)
+        self.write("multiuser")
+        self.call("tune","PERSONAL\n1\nAPPLY\n",fail=True)
+        self.write("multiple")
+        self.call("scan",fail=True)
+        log=(self.tmp/"calls").read_text()
+        self.assertNotIn("su -c",log)
+        self.assertNotIn(" put ",log)
+
+    def test_refresh_order(self):
+        self.call("tune","PERSONAL\n2\nAPPLY\n")
+        self.call("tune","PERSONAL\n2\nAPPLY\n")
+        self.assertEqual(len(self.files("undo*")),2)
+        out=self.call("restore","PERSONAL\n\nRESTORE\n")
+        self.assertIn("Restore the peak",out)
+        self.call("restore","PERSONAL\nRESTORE\nRESTORE\n")
+        self.assertFalse(self.files("undo*"))
+
+    def test_undo(self):
+        self.call("tune","PERSONAL\n1\n\n")
+        self.assertFalse(self.files("undo*"))
+        self.call("tune","PERSONAL\n1\nAPPLY\n")
+        self.assertEqual((self.tmp/"screen_off_timeout").read_text().strip(),"30000")
+        for other in [dict(SERIAL="OTHERDEVICE"),dict(BUILD="new")]:
+            self.call("restore","PERSONAL\nRESTORE\n",**other)
+            self.assertTrue(self.files("undo*"))
+        self.call("restore","PERSONAL\nRESTORE\n")
+        self.assertEqual((self.tmp/"screen_off_timeout").read_text().strip(),"60000")
+        self.assertFalse(self.files("undo*"))
+
+    def test_rollback(self):
+        self.write("fail")
+        self.call("tune","PERSONAL\n1\nAPPLY\n",fail=True)
+        self.assertEqual((self.tmp/"screen_off_timeout").read_text().strip(),"60000")
+        self.assertTrue(self.files("undo*"))
+
+    def test_drift_and_tamper(self):
+        self.call("tune","PERSONAL\n1\nAPPLY\n")
+        self.write("screen_off_timeout","45000")
+        self.assertIn("Skipped",self.call("restore","PERSONAL\nRESTORE\n"))
+        backup=self.files("undo*")[0]
+        backup.write_text(backup.read_text().replace("60000","60000;id"))
+        self.call("restore","PERSONAL\nRESTORE\n",fail=True)
+        self.assertEqual((self.tmp/"screen_off_timeout").read_text(),"45000")
+
+    def test_apps(self):
+        for before in ("0","1"):
+            self.write("app",before)
+            self.call("apps","PERSONAL\n1\nDISABLE\n")
+            self.assertEqual((self.tmp/"app").read_text().strip(),"3")
+            self.call("restore","PERSONAL\nRESTORE\n")
+            self.assertEqual((self.tmp/"app").read_text().strip(),before)
+
+    def test_intervals(self):
+        self.call("start")
+        self.call("finish",fail=True,BOOT="bbbbbbbb-bbbb-cccc-1111-123456789abc")
+        self.write("stats",END.replace(",111,",",114,"))
+        self.call("finish",fail=True)
+        self.write("stats",END)
+        out=self.call("finish",TRANSPORT="45")
+        self.assertIn("1.00 points/hour",out)
+        self.assertIn("2.0 min",out)
+        self.assertNotIn("--reset",(self.tmp/"calls").read_text())
+
+    def test_denial(self):
+        self.write("denied")
+        self.call("root","PERSONAL\nROOT\n",fail=True)
+        self.assertFalse(self.files("*.zip"))
+
+    def test_root_adbd(self):
+        self.assertIn("policy7",self.call("root","PERSONAL\nROOT\n\n",UIDTEST="0"))
+        self.assertNotIn("su -c",(self.tmp/"calls").read_text())
+
+    def test_trial(self):
+        self.call("root","PERSONAL\nROOT\n1\nTRIAL\n")
+        self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),"2745600")
+        self.assertIn("No complete",self.call("root","PERSONAL\nROOT\n"))
+        self.assertFalse(self.files("*.zip"))
+
+    def add_watch_fixtures(self):
+        self.write("state","Awake")
+        self.write("logcat",'''#!/bin/sh
+case "$*" in
+  *" -d "*) [ -e missing ] || echo '[0,3,0,0,34]'; echo '[1,0,0,0,34]'; exit 0;;
+esac
+echo Asleep >state
+echo '[0,3,0,0,34]'
+for i in $(seq 1 70);do
+    if grep -q 'screen off, verified' status.txt;then break;fi
+    sleep .1
+done
+cat cpu/policy7/scaling_max_freq >captured
+if [ -f drift ];then echo 2300000 >cpu/policy7/scaling_max_freq; fi
+if [ -f dropped ];then exit 0; fi
+echo Awake >state
+echo '[1,0,0,0,34]'
+sleep .2
+''')
+        self.write("dumpsys",'#!/bin/sh\necho "  mWakefulness=$(cat state)"\n')
+        for script in ["logcat","dumpsys"]:
+            (self.tmp/script).chmod(0o755)
+
+    def test_no_screen_signal(self):
+        self.add_watch_fixtures()
+        self.write("missing")
+        self.call("root","PERSONAL\nROOT\n1\nSCREEN\nCHECK\n",fail=True)
+        self.assertFalse(self.files("*.zip"))
+
+    def screen_run(self, mode):
+        self.add_watch_fixtures()
+        if mode:
+            self.write(mode)
+        self.call("root","PERSONAL\nROOT\n1\nSCREEN\nCHECK\n")
+        with zipfile.ZipFile(self.files("*.zip")[0]) as z:
+            self.assertIsNone(z.testzip())
+            service=z.read("service.sh").decode()
+            self.assertNotIn("@",service)
+            self.assertNotIn("TESTPHONE1",service)
+            self.write("service.sh",service.replace("/sys/devices/system/cpu/cpufreq",str(self.tmp/"cpu")))
+        busybox=shutil.which("busybox")
+        shell=[busybox,"ash"] if busybox else ["bash"]
+        subprocess.run(shell+["./service.sh"],cwd=self.tmp,env=self.env(),check=True,timeout=13)
+        self.assertEqual((self.tmp/"captured").read_text().strip(),"2745600")
+        self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),
+                         "2300000" if mode=="drift" else "2841600")
+        self.assertFalse(self.files(".yaads-events-*"))
+
+    def test_screen_restore(self):
+        self.screen_run("")
+
+    def test_screen_drift(self):
+        self.screen_run("drift")
+
+    def test_screen_listener_exit(self):
+        self.screen_run("dropped")
+
+    def test_module(self):
+        self.call("root","PERSONAL\nROOT\n1\nMODULE\n")
+        with zipfile.ZipFile(self.files("*.zip")[0]) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(set(z.namelist()),{"module.prop","skip_mount","customize.sh","service.sh"})
+            for name in z.namelist():
+                s=z.read(name).decode()
+                self.assertNotIn("TESTPHONE1",s)
+                self.assertNotIn("\r",s)
+                self.assertNotIn("@",s)
+                self.write(name,s.replace("/sys/devices/system/cpu/cpufreq",str(self.tmp/"cpu")))
+        install='abort(){ exit 1; }; ui_print(){ :; }; BOOTMODE=true; . ./customize.sh'
+        for env in [{},{"SERIAL":"WRONGPHONE"},{"BUILD":"new"}]:
+            p=subprocess.run(["sh","-c",install],cwd=self.tmp,env=self.env(**env))
+            self.assertEqual(p.returncode,1 if env else 0)
+        for env in [{"SERIAL":"WRONGPHONE"},{"BUILD":"new"},{"DPM":"1 owner:"},{}]:
+            subprocess.run(["sh","./service.sh"],cwd=self.tmp,env=self.env(**env),check=True)
+            self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),"2841600" if env else "2745600")
+        self.assertIn("verified",(self.tmp/"status.txt").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

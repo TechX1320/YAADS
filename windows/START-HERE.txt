@@ -1,0 +1,35 @@
+YAADS 2.0.0-alpha.1  |  Windows x64
+===================================
+
+Extract the entire ZIP. Start-YAADS.cmd opens the NO-ROOT menu.
+No installation, administrator privileges, root or boot image required.
+
+1. Use Google's Android SDK Platform-Tools. If ADB is missing, Setup-ADB.cmd
+   offers to download it from Google after you accept the license. Or put the
+   platform-tools folder beside yaads.exe. The old YAADS installation also works.
+2. Turn on USB debugging. Connect with a USB data cable, unlock the screen,
+   and authorize this computer. Do not change OEM unlocking.
+3. Start-YAADS.cmd > 1. Check the device and read the saved report.
+   Open-Reports.cmd opens the local folders. Keep backups and reports private.
+4. For a child's or shared tablet use Family-Scan.cmd. It only scans,
+   omits package names, and exits. Use existing parental controls for changes.
+5. For your own device try 5 to test smoothness. Use 3 to start a battery
+   test. Unplug, leave the screen off overnight, then reconnect and use 4.
+   Repeat with one change. Keep signal, brightness, apps and charging similar.
+6. 6 tunes one setting, 7 reviews optional apps, and 8 restores either.
+   Check each tradeoff. Undo before an OTA, factory reset or ROM switch.
+   Backups are under %LOCALAPPDATA%\YAADS\Studio, separate from YAADS 1.
+7. Root-Tools.cmd is optional and experimental. Read FIELD-GUIDE.md first.
+   TRIAL clears on reboot. MODULE saves a ZIP locally and never installs it.
+   Disable or remove the installed module in Magisk and reboot to reverse it.
+8. Revoke temporary Shell root access and switch off USB debugging afterward.
+
+This is an unsigned test build. There are no guaranteed battery gains.
+If the ROM refuses a change, keep its backup and check Restore. Avoid
+stacking other tuning modules. Never post a full ADB dump, serial or module.
+
+Project   https://github.com/TechX1320/YAADS/tree/dev/yaads-2
+
+SCREEN is the experimental screen-off option. It changes one CPU ceiling while
+Android is asleep or dozing and tries to restore the original limit on wake.
+Read the recovery steps before installing. It may increase standby consumption.
