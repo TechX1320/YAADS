@@ -32,13 +32,20 @@ case "$cmd" in
   'dpm list-owners') printf '%s\n' "${DPM-no owners}";;
   'cmd device_policy list-owners') printf '%s\n' "${CMD_DPM-${DPM-no owners}}";;
   'pm has-feature android.software.device_admin') echo "${ADMIN_FEATURE:-true}";;
+  'service check supervision') echo "Service supervision: ${SUPERVISION_SERVICE:-not found}";;
+  'dumpsys supervision') printf '%s\n' "${SUPERVISION_DUMP:-}";;
   'service check device_policy') echo "Service device_policy: ${POLICY_SERVICE:-found}";;
   'dumpsys device_policy') printf '%s\n' "${POLICY_DUMP-Current Device Policy Manager state: Enabled Device Admins (User 0) mSupervisionComponent=null}";;
   'pm list packages --user 0') echo package:android;echo "package:${FAMILY:-com.test}";;
   'pm list packages -s -e --user 0') echo package:android; echo package:com.facebook.services; echo package:com.facebook.services.hacker;echo package:com.android.systemui;;
   'pm list packages -U --user 0') echo "package:org.private.game uid:10455";;
   'dumpsys package com.facebook.services') echo " User 0: installed=true enabled=$(cat app) suspended=false";;
-  'pm disable-user --user 0 com.facebook.services') echo 3 >app;;
+  'pm disable-user --user 0 com.facebook.services')
+      if [ -n "${NON_DISABLE:-}" ]; then
+          echo 'Failure: package is non-disable'
+          exit "$NON_DISABLE"
+      fi
+      echo 3 >app;;
   'pm default-state --user 0 com.facebook.services') echo 0 >app;;
   'pm enable --user 0 com.facebook.services') echo 1 >app;;
   'cat /proc/sys/kernel/random/boot_id') echo "${BOOT:-aaaaaaaa-bbbb-cccc-1111-123456789abc}";;

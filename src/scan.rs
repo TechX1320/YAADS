@@ -134,7 +134,7 @@ pub fn scan(d: &Device, dir: &Path, family: bool) -> Result<()> {
         if options.is_empty() {
             advice += "No supported setting changes found.\n";
         }
-        match apps::matches(d) {
+        match apps::matches(d, dir) {
             Ok(list) => {
                 advice += &format!(
                     "{} optional preloads match the local list. Review individually in Apps.",
@@ -142,6 +142,12 @@ pub fn scan(d: &Device, dir: &Path, family: bool) -> Result<()> {
                 )
             }
             Err(_) => advice += "Optional app list unavailable.",
+        }
+        let protected = apps::protected_count(dir);
+        if protected != 0 {
+            advice += &format!(
+                "\n{protected} optional package(s) previously rejected by this firmware; skipped."
+            );
         }
     } else {
         advice+="Read-only scan. Review sleep timeout, display refresh and background use with the device owner. No patches offered here.";

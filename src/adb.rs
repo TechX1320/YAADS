@@ -257,6 +257,26 @@ fn unmanaged_dump(dump: &str) -> bool {
             || l.contains("securityexception")
     })
 }
+const SUPERVISION_PRELOAD: &str = "com.google.android.gms.supervision";
+const FAMILY_MARKERS: &[&str] = &["familylink", "kidsmanagement", "parentalcontrols"];
+
+// Android 16 stock devices can have the Google supervision infrastructure
+// preinstalled even when nobody is supervised. Accept only a complete,
+// explicit inactive state for the sole owner user; unknown formats fail closed.
+// This is the layout observed on stock Motorola, with no device/model exception.
+fn inactive_supervision_dump(dump: &str) -> bool {
+    dump.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .eq([
+            "SupervisionService state:",
+            "User 0:",
+            "supervisionEnabled: false",
+            "supervisionAppPackage: null",
+            "supervisionLockScreenEnabled: false",
+            "supervisionLockScreenOptions: null",
+        ])
+}
 impl Device {
     pub fn connect(expected: Option<&str>) -> Result<Self> {
         let (serial_key, transport, stable_serial) = select(&run(&["devices", "-l"])?, expected)?;
@@ -392,23 +412,46 @@ impl Device {
             "Read-only. Cannot check management."
         );
         ensure!(
-            ![
-                "familylink",
-                "kidsmanagement",
-                "com.google.android.gms.supervision",
-                "parentalcontrols",
-                "amazon.parentalcontrols"
-            ]
-            .iter()
-            .any(|k| {
-                apps.contains(k)
-                    || policy.lines().any(|l| {
-                        (l.contains("componentinfo") || l.contains("admin=")) && l.contains(k)
-                    })
-            }) && !policy.contains("device owner:")
+            !FAMILY_MARKERS.iter().any(|k| apps.contains(k))
+                && !policy.lines().any(|l| {
+                    (l.contains("componentinfo") || l.contains("admin="))
+                        && (l.contains(SUPERVISION_PRELOAD)
+                            || FAMILY_MARKERS.iter().any(|k| l.contains(k)))
+                })
+                && !policy.lines().map(str::trim).any(|l| {
+                    l.starts_with("msupervisioncomponent=") && l != "msupervisioncomponent=null"
+                })
+                && !policy.contains("device owner:")
                 && !policy.contains("profile owner (user"),
             "Read-only. Possible supervision or device management."
         );
+        let preload = apps
+            .lines()
+            .any(|line| line.trim().strip_prefix("package:") == Some(SUPERVISION_PRELOAD));
+        // A present service is checked even without the Google package.
+        // Do not infer an inactive state from a missing or failed query.
+        ensure!(
+            !apps.contains(SUPERVISION_PRELOAD) || preload,
+            "Read-only. Unrecognized supervision package."
+        );
+        let needs_dump = if preload {
+            true
+        } else if self.api >= 35 {
+            match self.shell("service check supervision")?.as_str() {
+                "Service supervision: found" => true,
+                "Service supervision: not found" => false,
+                _ => bail!("Read-only. Supervision service status unavailable."),
+            }
+        } else {
+            false
+        };
+        if needs_dump {
+            ensure!(
+                self.shell("dumpsys supervision")
+                    .is_ok_and(|dump| inactive_supervision_dump(&dump)),
+                "Read-only. Supervision active or could not confirm an inactive owner state."
+            );
+        }
         Ok(())
     }
     pub fn verify_connection(&self) -> Result<()> {
@@ -460,6 +503,33 @@ mod tests {
             "List of devices attached\nPHONE1 device transport_id:3\nPHONE2 device transport_id:03";
         assert!(select(list, Some(&digest("PHONE1"))).is_err());
         assert!(select(list, Some(&digest("PHONE3"))).is_err());
+    }
+    #[test]
+    fn supervision_is_explicit() {
+        let valid = include_str!("../tests/fixtures/android16-supervision-inactive.txt");
+        assert!(inactive_supervision_dump(valid));
+        for bad in [
+            String::new(),
+            valid.replace("supervisionEnabled: false", "supervisionEnabled: true"),
+            valid.replace(
+                "supervisionAppPackage: null",
+                "supervisionAppPackage: example",
+            ),
+            valid.replace(
+                "supervisionLockScreenEnabled: false",
+                "supervisionLockScreenEnabled: true",
+            ),
+            valid.replace(
+                "supervisionLockScreenOptions: null",
+                "supervisionLockScreenOptions: {}",
+            ),
+            valid.replace("User 0:", "User 10:"),
+            valid.replace("supervisionAppPackage: null", ""),
+            format!("{valid}\n  User 10:\n    supervisionEnabled: true"),
+            format!("{valid}\nPermission Denial"),
+        ] {
+            assert!(!inactive_supervision_dump(&bad), "{bad}");
+        }
     }
     #[test]
     fn selection() {

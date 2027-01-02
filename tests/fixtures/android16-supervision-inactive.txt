@@ -1,0 +1,7 @@
+SupervisionService state:
+
+  User 0:
+    supervisionEnabled: false
+    supervisionAppPackage: null
+    supervisionLockScreenEnabled: false
+    supervisionLockScreenOptions: null

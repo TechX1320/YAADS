@@ -20,8 +20,8 @@ The existing project targets Windows. Rust provides typed validation, process ex
 
 ## Validation boundaries
 
-- Seven Rust unit tests cover device selection, parser math, launcher package validation, HTML escaping, setting value validation, frame intervals and bounded CPU steps.
-- Twenty-one Linux CLI integration cases simulate phones, a foldable, a tablet, multiple devices, older Android checks, owner and supervision guards, privilege denial, a root daemon, restoration, time counters, failed writes and Magisk installation checks. The generated SCREEN scripts are exercised with fake sysfs, Android commands and BusyBox ash. Test fixtures never require root.
+- Ten Rust unit tests cover device selection, parser math, launcher package validation, HTML escaping, setting value validation, frame intervals and bounded CPU steps.
+- Thirty-three Linux CLI integration cases simulate phones, a foldable, a tablet, multiple devices, older Android checks, owner and supervision guards, privilege denial, a root daemon, restoration, time counters, failed writes and Magisk installation checks. The generated SCREEN scripts are exercised with fake sysfs, Android commands and BusyBox ash. Test fixtures never require root.
 - Nineteen classic script mock runs remain in tests/smoke.cjs. The Windows x64 binary is cross-compiled. Actual Android firmware and Windows USB drivers still require hands-on testing.
 - For a field report record model, Android release, kernel, ROM build, test length, display mode, signal, screen-on and screen-off rates, frame counts and one change. Keep serial numbers and full diagnostics private. Compare at least two matched runs before making a claim.
 
@@ -32,3 +32,9 @@ Real-device testing on an iodéOS 7.10 OnePlus 8T (API 36) exposed a change to t
 - [LineageOS 23.2 device policy service](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java)
 - [LineageOS 23.2 owner data](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/OwnersData.java)
 - [LineageOS 23.2 per-user policy data](https://github.com/LineageOS/android_frameworks_base/blob/lineage-23.2/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyData.java)
+
+### Android 16 supervision compatibility and firmware refusals
+
+Stock Motorola Razr+ 2026 field testing showed the Google supervision infrastructure package can be installed on a personal device while the framework reports no owners and the supervision service reports a complete inactive state for user 0. The older `cmd supervision is-enabled` subcommand was unavailable on that build. Alpha 4 reads `dumpsys supervision` instead. A present service must report the recognized inactive state, including null supervision app and lock screen options; other supervision indicators, active state and unknown responses remain read-only. Newly generated Magisk services repeat this check at boot. These are indicators, not proof about every possible account-level or third-party supervision system; the personal-device confirmation remains required.
+
+The stock firmware also reported `Failure: package is non-disable` in the classic tool. The 2.0 app workflow handles both successful and failed ADB exit codes carrying that refusal, checks that the original package state is unchanged, and remembers the refusal only for that device/build. Unknown or changed states retain their undo records. Neither uninstall nor alternate disable commands are attempted. The optional package catalog remains narrow; the Amazon app manager in the classic list is not added to it.

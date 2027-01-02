@@ -12,7 +12,7 @@
 
 Open Test-Device.cmd for a deliberately device-blind report under Studio/Feedback. It checks which aggregate metrics can be read, omits identifiers, app names and raw device output, never requests root or changes settings, and requires the ordinary ADB shell.
 
-If the scan says ownership is inconclusive, Alpha 2 tries the alternate Android device-policy command. The Android 16 QPR2 owner-list implementation can return a successful empty response when there are no owners. YAADS requires successful empty results from both commands plus a complete, corroborating policy dump. A recognized owner or active admin, incomplete setup, or unexpected dump remains read-only. The generated Magisk service repeats the owner check at boot. If the device explicitly lacks both the Android device-admin feature and its policy service, non-persistent changes can be reviewed. For diagnostics on a personal device, use I or `yaads root-info` to inspect CPU data without offering any changes.
+If the scan says ownership is inconclusive, YAADS tries the alternate Android device-policy command. The Android 16 QPR2 owner-list implementation can return a successful empty response when there are no owners. YAADS requires successful empty results from both commands plus a complete, corroborating policy dump. A recognized owner or active admin, incomplete setup, or unexpected dump remains read-only. Stock Android may include Google’s supervision infrastructure even on personal devices. Alpha 4 additionally inspects the supervision service when present, requiring the complete inactive state for user 0. Other supervision indicators or a missing/inconclusive state where the infrastructure is present remain read-only. The generated Magisk service repeats owner and supervision checks at boot. If the device explicitly lacks both the Android device-admin feature and its policy service, non-persistent changes can be reviewed. For diagnostics on a personal device, use I or `yaads root-info` to inspect CPU data without offering any changes.
 
 ## Measure first
 
@@ -34,6 +34,8 @@ Scores are review categories for how disruptive a change could be. They do not e
 | 5/5 | Thermal bypass, modifying partitions or disabling security controls | Excluded |
 
 The tool skips missing settings. A setting that reads back successfully may still be ignored by a vendor service. Check the real display and location behavior. Turning off scanning can impair location and nearby-device features. Leave refresh rate alone if the panel or ROM behaves unexpectedly. Settings are backed up individually before writing. The app list only covers exact optional system package IDs. App data is kept, but a disabled app can miss notifications, updates and backups.
+
+If the firmware reports a package is non-disable and its previous state is verified unchanged, YAADS records the refusal for this build and skips the package in future reviews. It never tries a forced uninstall or alternate command. If state cannot be verified, keep the undo record.
 
 If disconnected mid-write, reconnect the same build and review 8. An interrupted write may leave an undo record even when rollback succeeded. Restore checks current state before retiring that file. If a value changed elsewhere it is skipped. Avoid competing tuners. Restore changes, disable the module and reboot before switching builds. Save backups separately before wiping the PC.
 

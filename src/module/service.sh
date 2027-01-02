@@ -58,5 +58,36 @@ users=$(pm list users) || { status user-query-failed; exit 0; }
 [ "$(am get-current-user)" = 0 ] && [ "$(printf '%s\n' "$users" | grep -c 'UserInfo{')" = 1 ] &&
     printf '%s\n' "$users" | grep -q 'UserInfo{0:' || { status user-check-failed; exit 0; }
 no_owners || { status user-or-policy-check-failed; exit 0; }
+# Check actual supervision at boot, including when the OS adds the
+# infrastructure package without enabling supervision. Do not modify it.
+supervision_clear() {
+    pkgs=$(pm list packages --user 0) || return 1
+    printf '%s\n' "$pkgs" | grep -qx 'package:android' || return 1
+    if printf '%s\n' "$pkgs" | grep -qiE 'familylink|kidsmanagement|parentalcontrols'; then return 1; fi
+    preload=0
+    if printf '%s\n' "$pkgs" | grep -qi 'com.google.android.gms.supervision'; then
+        printf '%s\n' "$pkgs" | grep -qx 'package:com.google.android.gms.supervision' || return 1
+        preload=1
+    fi
+    sdk=$(getprop ro.build.version.sdk) || return 1
+    case "$sdk" in ''|*[!0-9]*) return 1 ;; esac
+    if [ "$preload" = 0 ]; then
+        [ "$sdk" -ge 35 ] || return 0
+        svc=$(service check supervision) || return 1
+        case "$svc" in
+            'Service supervision: not found') return 0 ;;
+            'Service supervision: found') ;;
+            *) return 1 ;;
+        esac
+    fi
+    dump=$(dumpsys supervision) || return 1
+    printf '%s\n' "$dump" | awk '
+        { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0); if ($0 != "") rows[++n]=$0 }
+        END { exit !(n==6 && rows[1]=="SupervisionService state:" && rows[2]=="User 0:" &&
+            rows[3]=="supervisionEnabled: false" && rows[4]=="supervisionAppPackage: null" &&
+            rows[5]=="supervisionLockScreenEnabled: false" && rows[6]=="supervisionLockScreenOptions: null") }
+    '
+}
+supervision_clear || { status supervision-check-failed; exit 0; }
 @CAP@
 @MODE_SCRIPT@

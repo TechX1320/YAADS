@@ -19,7 +19,7 @@ fn catalog() -> impl Iterator<Item = (&'static str, &'static str)> {
         .iter()
         .flat_map(|Group(trade, p)| p.split_whitespace().map(move |s| (s, *trade)))
 }
-pub fn matches(d: &Device) -> Result<Vec<(&'static str, &'static str)>> {
+pub fn matches(d: &Device, dir: &Path) -> Result<Vec<(&'static str, &'static str)>> {
     let enabled = d.shell("pm list packages -s -e --user 0")?;
     ensure!(
         enabled.lines().any(|x| x.trim() == "package:android"),
@@ -30,8 +30,22 @@ pub fn matches(d: &Device) -> Result<Vec<(&'static str, &'static str)>> {
             enabled
                 .lines()
                 .any(|s| s.trim().strip_prefix("package:") == Some(*name))
+                && !protected_path(dir, name).exists()
         })
         .collect())
+}
+fn protected_path(dir: &Path, name: &str) -> std::path::PathBuf {
+    dir.join(format!("protected-{name}.json"))
+}
+pub fn protected_count(dir: &Path) -> usize {
+    catalog()
+        .filter(|(name, _)| protected_path(dir, name).exists())
+        .count()
+}
+fn firmware_rejection(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains("failure: package is non-disable")
 }
 fn state(d: &Device, name: &str) -> Result<u8> {
     let dump = d.shell(&format!("dumpsys package {name}"))?;
@@ -59,12 +73,20 @@ fn set(d: &Device, name: &str, new: u8) -> Result<()> {
         3 => "disable-user",
         _ => anyhow::bail!("Unsupported state"),
     };
-    d.shell(&format!("pm {verb} --user 0 {name}"))?;
+    let output = d.shell(&format!("pm {verb} --user 0 {name}"))?;
+    ensure!(
+        !firmware_rejection(&output),
+        "Failure: package is non-disable"
+    );
     ensure!(state(d, name)? == new, "Package state did not verify.");
     Ok(())
 }
 pub fn menu(d: &Device, dir: &Path) -> Result<()> {
-    let list = matches(d)?;
+    let list = matches(d, dir)?;
+    let protected = protected_count(dir);
+    if protected > 0 {
+        println!("{protected} optional package(s) previously rejected by this build; skipped. No forced uninstall or retry.");
+    }
     if list.is_empty() {
         println!("No optional system packages matched. YAADS skips unknown packages.");
         return Ok(());
@@ -85,7 +107,7 @@ pub fn menu(d: &Device, dir: &Path) -> Result<()> {
     }
     d.guard()?;
     ensure!(
-        matches(d)?.contains(&list[idx]) && state(d, name)? == old,
+        matches(d, dir)?.contains(&list[idx]) && state(d, name)? == old,
         "Package changed. Rescan."
     );
     write_new(
@@ -93,6 +115,21 @@ pub fn menu(d: &Device, dir: &Path) -> Result<()> {
         &serde_json::to_vec(&(&d.serial_key, &d.build, name, old))?,
     )?;
     if let Err(e) = set(d, name, 3) {
+        // The ROM's explicit refusal is a normal unsupported capability only
+        // if a fresh identity/policy check and readback prove no change.
+        // Keep the undo record on ambiguous errors or if any cleanup fails.
+        if firmware_rejection(&e.to_string())
+            && d.guard().is_ok()
+            && state(d, name).ok() == Some(old)
+        {
+            write_new(
+                &protected_path(dir, name),
+                &serde_json::to_vec(&(&d.serial_key, &d.build, name, old))?,
+            )?;
+            fs::remove_file(&file)?;
+            println!("Skipped {name}: firmware reports package is non-disable. Verified unchanged. Recorded for this device/build.");
+            return Ok(());
+        }
         if d.guard().is_ok() && state(d, name).ok() == Some(3) && set(d, name, old).is_ok() {
             println!("Original state restored.")
         }

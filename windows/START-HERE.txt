@@ -1,4 +1,4 @@
-YAADS 2.0.0-alpha.3  |  Windows x64
+YAADS 2.0.0-alpha.4  |  Windows x64
 ===================================
 
 Extract the entire ZIP. Start-YAADS.cmd opens the NO-ROOT menu.
@@ -30,7 +30,9 @@ No installation, administrator privileges, root or boot image required.
 8. Revoke temporary Shell root access and switch off USB debugging afterward.
 
 This is an unsigned test build. There are no guaranteed battery gains.
-If the ROM refuses a change, keep its backup and check Restore. Avoid
+If the ROM explicitly blocks an optional package and its state is unchanged,
+YAADS remembers the refusal for this firmware. Other failures retain backups.
+If a change cannot be verified, check Restore. Avoid
 stacking other tuning modules. Never post a full ADB dump, serial or module.
 
 Project   https://github.com/TechX1320/YAADS/tree/dev/yaads-2

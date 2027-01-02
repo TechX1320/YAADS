@@ -10,6 +10,7 @@ import zipfile
 REPO = Path(__file__).resolve().parents[1]
 BIN = REPO / "target/debug/yaads"
 ANDROID16_POLICY = (REPO / "tests/fixtures/android16-empty-owners.txt").read_text()
+SUPERVISION_INACTIVE = (REPO / "tests/fixtures/android16-supervision-inactive.txt").read_text()
 START = "9,0,l,bt,1,3600000,400,1,1,111,3000000,5000\n9,0,l,dc,1,2,1,1\n9,10455,l,awl,10000,0\n"
 END = "9,0,l,bt,1,10800000,1000,1,1,111,10200000,305000\n9,0,l,dc,1,2,1,3\n9,10455,l,awl,130000,0\n"
 
@@ -34,7 +35,10 @@ class Scenarios(unittest.TestCase):
             (self.policy / name).write_text(value + "\n")
         for k, body in {"id":"echo 0", "su": 'exec /bin/sh "$@"', "magisk": "echo 28000",
                         "getprop": 'case "$1" in ro.boot.serialno) echo "${SERIAL:-TESTPHONE1}";; ro.build.version.sdk) echo "${API:-36}";; sys.boot_completed) echo 1;; *) echo "${BUILD:-123}";; esac',
-                        "am": "echo 0", "pm": 'echo "UserInfo{0:Owner:13}"', "dpm": 'echo "${DPM-no owners}"', "cmd": 'echo "${CMD_DPM-${DPM-no owners}}"'}.items():
+                        "am": "echo 0",
+                        "pm": 'case "$*" in "list users") echo "UserInfo{0:Owner:13}";; "list packages --user 0") printf "package:android\\npackage:%s\\n" "${FAMILY:-com.test}";; *) exit 81;; esac',
+                        "service": 'echo "Service supervision: ${SUPERVISION_SERVICE:-not found}"',
+                        "dpm": 'echo "${DPM-no owners}"', "cmd": 'echo "${CMD_DPM-${DPM-no owners}}"'}.items():
             self.write(k, "#!/bin/sh\n"+body+"\n")
             (self.tmp / k).chmod(0o755)
 
@@ -105,6 +109,32 @@ class Scenarios(unittest.TestCase):
         self.assertNotIn("su -c",log)
         self.assertNotIn(" put ",log)
 
+    def test_stock_supervision_preload(self):
+        env=dict(API="36", MODEL="Stock Android", FAMILY="com.google.android.gms.supervision",
+                 SUPERVISION_SERVICE="found", SUPERVISION_DUMP=SUPERVISION_INACTIVE)
+        self.assertIn("Personal device checks passed", self.call("scan", **env))
+        self.call("tune", "PERSONAL\n1\nAPPLY\n", **env)
+        self.call("restore", "PERSONAL\nRESTORE\n", **env)
+        self.assertFalse(self.files("undo*"))
+        for bad in [
+            dict(SUPERVISION_DUMP=""),
+            dict(SUPERVISION_DUMP=SUPERVISION_INACTIVE.replace("supervisionEnabled: false", "supervisionEnabled: true")),
+            dict(SUPERVISION_DUMP=SUPERVISION_INACTIVE.replace("supervisionAppPackage: null", "supervisionAppPackage: example")),
+            dict(SUPERVISION_DUMP=SUPERVISION_INACTIVE.replace("supervisionLockScreenEnabled: false", "supervisionLockScreenEnabled: true")),
+            dict(DPM="1 owner:"),
+            dict(FAMILY="com.google.android.apps.kids.familylinkhelper"),
+            dict(POLICY_DUMP=ANDROID16_POLICY+"\n  admin=ComponentInfo{com.google.android.gms.supervision/.Admin}"),
+        ]:
+            self.call("tune", "PERSONAL\n1\nAPPLY\n", fail=True, **{**env, **bad})
+        self.assertFalse(self.files("undo*"))
+
+    def test_supervision_without_preload(self):
+        env=dict(API="36", SUPERVISION_SERVICE="found")
+        self.call("tune", "PERSONAL\n1\nAPPLY\n", fail=True, **env)
+        self.call("tune", "PERSONAL\n1\nAPPLY\n",
+                  SUPERVISION_DUMP=SUPERVISION_INACTIVE, **env)
+        self.assertTrue(self.files("undo*"))
+
     def test_refresh_order(self):
         self.call("tune","PERSONAL\n2\nAPPLY\n")
         self.call("tune","PERSONAL\n2\nAPPLY\n")
@@ -148,6 +178,24 @@ class Scenarios(unittest.TestCase):
             self.assertEqual((self.tmp/"app").read_text().strip(),"3")
             self.call("restore","PERSONAL\nRESTORE\n")
             self.assertEqual((self.tmp/"app").read_text().strip(),before)
+
+    def test_firmware_protected_app(self):
+        for exit_status, build in [("0", "123"), ("1", "456")]:
+            self.write("app", "1")
+            env=dict(NON_DISABLE=exit_status, BUILD=build)
+            out=self.call("apps", "PERSONAL\n1\nDISABLE\n", **env)
+            self.assertIn("Verified unchanged", out)
+            self.assertEqual((self.tmp/"app").read_text().strip(), "1")
+            self.assertFalse(self.files("app-*.json"))
+            self.assertIn("previously rejected", self.call("apps", "PERSONAL\n", **env))
+            self.assertIn("previously rejected", self.call("scan", **env))
+        self.assertEqual(len(self.files("protected-*.json")), 2)
+        log=(self.tmp/"calls").read_text()
+        self.assertEqual(log.count("pm disable-user --user 0 com.facebook.services"),2)
+        self.assertNotIn("pm uninstall",log)
+        # New firmware has no rejection record and can use the normal workflow.
+        self.call("apps", "PERSONAL\n1\nDISABLE\n",BUILD="789")
+        self.assertEqual((self.tmp/"app").read_text().strip(),"3")
 
     def test_intervals(self):
         self.call("start")
@@ -275,6 +323,22 @@ sleep .2
             subprocess.run(["sh","./service.sh"],cwd=self.tmp,env=self.env(**{**env,**delta}),check=True,timeout=8)
             self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),
                              "2841600" if delta else "2745600")
+    def test_module_supervision_boot_check(self):
+        env=dict(API="36", FAMILY="com.google.android.gms.supervision",
+                 SUPERVISION_SERVICE="found", SUPERVISION_DUMP=SUPERVISION_INACTIVE)
+        self.call("root","PERSONAL\nROOT\n1\nMODULE\n",**env)
+        with zipfile.ZipFile(self.files("*.zip")[0]) as z:
+            service=z.read("service.sh").decode()
+        self.write("service.sh",service.replace("/sys/devices/system/cpu/cpufreq",str(self.tmp/"cpu")))
+        self.write("dumpsys",'#!/bin/sh\nprintf "%s\\n" "$SUPERVISION_DUMP"\n')
+        (self.tmp/"dumpsys").chmod(0o755)
+        for dump in ["", SUPERVISION_INACTIVE.replace("supervisionEnabled: false","supervisionEnabled: true"), SUPERVISION_INACTIVE]:
+            subprocess.run(["sh","./service.sh"],cwd=self.tmp,env=self.env(**{**env,"SUPERVISION_DUMP":dump}),check=True,timeout=8)
+            self.assertEqual((self.policy/"scaling_max_freq").read_text().strip(),
+                             "2745600" if dump==SUPERVISION_INACTIVE else "2841600")
+            self.assertIn("verified" if dump==SUPERVISION_INACTIVE else "supervision-check-failed",
+                          (self.tmp/"status.txt").read_text())
+
     def test_policy_service_absent(self):
         self.call("tune","PERSONAL\n1\nAPPLY\n",DPM="",CMD_DPM="",ADMIN_FEATURE="false",POLICY_SERVICE="not found")
         self.assertTrue(self.files("undo*"))

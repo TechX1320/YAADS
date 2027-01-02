@@ -2,7 +2,7 @@
 
 Run a read-only health check, compare battery drain and launcher smoothness, and test one reversible change at a time. YAADS uses USB ADB and the capabilities reported by the connected device. Phones, foldables and tablets use the same code. No ROM, chipset, GApps or root manager is assumed for normal use.
 
-**Developer preview · 2.0.0-alpha.3**. Test on a spare device first. The Windows x64 build is unsigned. Root tuning is experimental. No battery improvement is guaranteed.
+**Developer preview · 2.0.0-alpha.4**. Test on a spare device first. The Windows x64 build is unsigned. Root tuning is experimental. No battery improvement is guaranteed.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ For Windows packaging run `cargo build --release --locked` on Windows and put `t
 | I | `yaads root-info` | Read-only root and CPU inspection, including when ownership is inconclusive |
 | R | `yaads root` | Optional CPU trial or local Magisk ZIP including a screen-off mode |
 
-The no-root menu excludes R and I. On a userdebug build that already supports rooted debugging, use `adb root` and then the full menu for root tests. Run `adb unroot` afterward. Android 16 builds may successfully return an empty owner list. YAADS checks both commands and corroborates an empty result against the full device-policy dump, a single owner user, completed setup and the absence of device admins. Unknown or managed states remain read-only. Reconnect the original device to finish an interval. On Windows, open **Open-Reports.cmd** or `%LOCALAPPDATA%\YAADS\Studio`. On Linux the working directory contains `YAADS-data`. Keep these folders private. No reports are uploaded. The settings and app paths target Android 8+ where owner checks and readback work. Unsupported readings stay unavailable.
+The no-root menu excludes R and I. On a userdebug build that already supports rooted debugging, use `adb root` and then the full menu for root tests. Run `adb unroot` afterward. Android 16 builds may successfully return an empty owner list. YAADS checks both commands and corroborates an empty result against the full device-policy dump, a single owner user, completed setup and the absence of device admins. Android 16 devices with a preinstalled Google supervision component must also report the complete inactive supervision state for user 0. Unknown, supervised or managed states remain read-only. Explicit firmware refusals of package disabling are recorded per device/build only after verified unchanged state; the tool skips those packages instead of attempting alternative removal methods. Reconnect the original device to finish an interval. On Windows, open **Open-Reports.cmd** or `%LOCALAPPDATA%\YAADS\Studio`. On Linux the working directory contains `YAADS-data`. Keep these folders private. No reports are uploaded. The settings and app paths target Android 8+ where owner checks and readback work. Unsupported readings stay unavailable.
 
 ### Existing users
 
